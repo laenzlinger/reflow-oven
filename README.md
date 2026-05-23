@@ -48,8 +48,8 @@ MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
 
   ESP32 3.3V ─── MAX31855 VCC
   ESP32 GND  ─── MAX31855 GND
-  ESP32 GPIO4 ── MAX31855 CS
-  ESP32 GPIO6 ── MAX31855 SCK
+  ESP32 GPIO17 ── MAX31855 CS
+  ESP32 GPIO18 ── MAX31855 SCK
   ESP32 GPIO7 ── MAX31855 SO
   Type K thermocouple ── MAX31855 T+/T-
 
