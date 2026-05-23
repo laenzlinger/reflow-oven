@@ -46,11 +46,11 @@ MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
   SSR control (+) ──── ESP32 GPIO5
   SSR control (-) ──── ESP32 GND
 
-  ESP32 3.3V ─── MAX31855 VCC
-  ESP32 GND  ─── MAX31855 GND
-  ESP32 GPIO17 ── MAX31855 CS
-  ESP32 GPIO18 ── MAX31855 SCK
-  ESP32 GPIO7 ── MAX31855 SO
+  ESP32 3.3V ─── MAX31855 VCC    (red)
+  ESP32 GND  ─── MAX31855 GND    (black)
+  ESP32 GPIO17 ── MAX31855 CS    (brown)
+  ESP32 GPIO18 ── MAX31855 SCK   (orange)
+  ESP32 GPIO7 ── MAX31855 SO     (yellow)
   Type K thermocouple ── MAX31855 T+/T-
 
   ESP32 powered via USB (separate charger)
