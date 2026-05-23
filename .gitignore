@@ -12,3 +12,8 @@ firmware/.embuild/
 firmware/sdkconfig
 firmware/.env
 
+# Test/debug tools
+test-max31855/
+
+# Third-party docs (not redistributable)
+docs/Controleo_Reflow_Oven_Build_Guide_Rev_B.pdf

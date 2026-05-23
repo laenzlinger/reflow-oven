@@ -95,17 +95,27 @@ fn main() -> Result<()> {
         let name = std::str::from_utf8(&buf[..len]).unwrap_or("");
         let profile_cmd = match name {
             "sn42bi58" => Some(Cmd::SetProfile(Profile::sn42_bi58())),
+            "sac305" => Some(Cmd::SetProfile(Profile::sac305())),
             _ => Some(Cmd::SetProfile(Profile::sn63_pb37())),
         };
         *cmd_profile.lock().unwrap() = profile_cmd;
         req.into_ok_response().map(|_| ())
     })?;
 
-    // Sensor (MAX31855 thermocouple via SPI)
-    let cs = PinDriver::output(peripherals.pins.gpio4)?;
-    let sck = PinDriver::output(peripherals.pins.gpio6)?;
-    let so = PinDriver::input(peripherals.pins.gpio7, esp_idf_svc::hal::gpio::Pull::Down)?;
-    let mut real_sensor = Max31855::new(cs, sck, so);
+    // Sensor (MAX31855 thermocouple via hardware SPI)
+    // Pins: GPIO18=SCK, GPIO7=MISO(DO), GPIO17=CS, GPIO9=MOSI(dummy/unused)
+    use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver, SpiDriverConfig, config::Config as SpiConfig};
+    use esp_idf_svc::hal::units::Hertz;
+    let spi_driver = SpiDriver::new(
+        peripherals.spi2,
+        peripherals.pins.gpio18,  // SCK
+        peripherals.pins.gpio9,   // MOSI (dummy, MAX31855 is read-only)
+        Some(peripherals.pins.gpio7),  // MISO (DO from MAX31855)
+        &SpiDriverConfig::default(),
+    )?;
+    let spi_config = SpiConfig::default().baudrate(Hertz(1_000_000));
+    let spi_device = SpiDeviceDriver::new(spi_driver, Some(peripherals.pins.gpio17), &spi_config)?;
+    let mut real_sensor = Max31855::new(spi_device);
     let mut sim_sensor = SimulatedSensor::new();
     let mut simulating = false;
 
@@ -158,12 +168,22 @@ fn main() -> Result<()> {
             sim_sensor.read_celsius().unwrap_or(0.0)
         } else {
             match real_sensor.read_celsius() {
-                Ok(t) => t,
-                Err(_) => {
+                Ok(t) => {
+                    state.lock().unwrap().sensor_error = None;
+                    t
+                }
+                Err(e) => {
+                    state.lock().unwrap().sensor_error = Some(format!("{e}"));
+                    state.lock().unwrap().internal_temp = real_sensor.internal_celsius();
                     std::thread::sleep(Duration::from_millis(250) - now.elapsed());
                     continue;
                 }
             }
+        };
+        let internal_temp = if simulating {
+            sim_sensor.internal_celsius()
+        } else {
+            real_sensor.internal_celsius()
         };
 
         // Update profile state machine
@@ -225,6 +245,7 @@ fn main() -> Result<()> {
         {
             let mut s = state.lock().unwrap();
             s.temperature = temp;
+            s.internal_temp = internal_temp;
             s.target = runner.target_temperature();
             s.duty_pct = duty;
             s.phase = runner.phase;

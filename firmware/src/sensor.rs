@@ -1,62 +1,44 @@
 use anyhow::Result;
-use esp_idf_svc::hal::gpio::{Input, Output, PinDriver};
+use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
 
 pub trait TemperatureSensor {
     fn read_celsius(&mut self) -> Result<f32>;
+    fn internal_celsius(&self) -> f32;
 }
 
-/// MAX31855 thermocouple-to-digital converter via bit-banged SPI.
-/// Reads 14-bit thermocouple temperature with 0.25°C resolution.
+/// MAX31855 thermocouple-to-digital converter via hardware SPI.
 pub struct Max31855<'a> {
-    cs: PinDriver<'a, Output>,
-    sck: PinDriver<'a, Output>,
-    so: PinDriver<'a, Input>,
+    spi: SpiDeviceDriver<'a, SpiDriver<'a>>,
+    internal: f32,
 }
 
 impl<'a> Max31855<'a> {
-    pub fn new(
-        mut cs: PinDriver<'a, Output>,
-        mut sck: PinDriver<'a, Output>,
-        so: PinDriver<'a, Input>,
-    ) -> Self {
-        let _ = cs.set_high();
-        let _ = sck.set_low();
-        Self { cs, sck, so }
-    }
-
-    fn read_raw(&mut self) -> u32 {
-        let _ = self.cs.set_low();
-        std::thread::sleep(std::time::Duration::from_micros(1));
-
-        let mut data: u32 = 0;
-        for _ in 0..32 {
-            let _ = self.sck.set_high();
-            std::thread::sleep(std::time::Duration::from_micros(1));
-            data <<= 1;
-            if self.so.is_high() {
-                data |= 1;
-            }
-            let _ = self.sck.set_low();
-            std::thread::sleep(std::time::Duration::from_micros(1));
-        }
-
-        let _ = self.cs.set_high();
-        data
+    pub fn new(spi: SpiDeviceDriver<'a, SpiDriver<'a>>) -> Self {
+        Self { spi, internal: 0.0 }
     }
 }
 
 impl<'a> TemperatureSensor for Max31855<'a> {
     fn read_celsius(&mut self) -> Result<f32> {
-        let raw = self.read_raw();
+        let mut buf = [0u8; 4];
+        self.spi.read(&mut buf)?;
+        let raw = u32::from_be_bytes(buf);
+
+        // Internal temp: bits 15..4 (12-bit signed, 0.0625°C resolution)
+        let int_raw = ((raw >> 4) & 0xFFF) as i16;
+        self.internal = if int_raw & 0x800 != 0 {
+            (int_raw | !0xFFF) as f32
+        } else {
+            int_raw as f32
+        } * 0.0625;
 
         // Bit 16 = fault flag
         if raw & 0x10000 != 0 {
-            anyhow::bail!("MAX31855 fault: {:#x}", raw & 0x07);
+            anyhow::bail!("MAX31855 fault: raw={:#010x} bits={:#x}", raw, raw & 0x07);
         }
 
         // Thermocouple temp: bits 31..18 (14-bit signed, 0.25°C resolution)
         let tc_raw = (raw >> 18) as i16;
-        // Sign-extend from 14 bits
         let tc_signed = if tc_raw & 0x2000 != 0 {
             (tc_raw | !0x3FFF) as f32
         } else {
@@ -64,6 +46,10 @@ impl<'a> TemperatureSensor for Max31855<'a> {
         };
 
         Ok(tc_signed * 0.25)
+    }
+
+    fn internal_celsius(&self) -> f32 {
+        self.internal
     }
 }
 
@@ -93,5 +79,9 @@ impl SimulatedSensor {
 impl TemperatureSensor for SimulatedSensor {
     fn read_celsius(&mut self) -> Result<f32> {
         Ok(self.temperature)
+    }
+
+    fn internal_celsius(&self) -> f32 {
+        self.ambient
     }
 }

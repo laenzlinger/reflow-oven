@@ -11,17 +11,20 @@ use crate::profile::Phase;
 #[derive(Clone, Serialize)]
 pub struct OvenState {
     pub temperature: f32,
+    pub internal_temp: f32,
     pub target: f32,
     pub duty_pct: f32,
     pub phase: Phase,
     pub simulating: bool,
     pub elapsed_s: f32,
     pub open_door: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensor_error: Option<String>,
 }
 
 impl Default for OvenState {
     fn default() -> Self {
-        Self { temperature: 0.0, target: 0.0, duty_pct: 0.0, phase: Phase::Idle, simulating: false, elapsed_s: 0.0, open_door: false }
+        Self { temperature: 0.0, internal_temp: 0.0, target: 0.0, duty_pct: 0.0, phase: Phase::Idle, simulating: false, elapsed_s: 0.0, open_door: false, sensor_error: None }
     }
 }
 
@@ -76,6 +79,7 @@ canvas{width:100%;height:250px;background:#1a1a1a;border:1px solid #333;border-r
 <select id="profile" onchange="fetch('/profile',{method:'POST',body:this.value})">
 <option value="sn63pb37">Sn63/Pb37 (183°C)</option>
 <option value="sn42bi58">Sn42/Bi58 (138°C)</option>
+<option value="sac305">SAC305 (217°C)</option>
 </select>
 <button onclick="fetch('/start',{method:'POST'})">Start</button>
 <button onclick="fetch('/stop',{method:'POST'})">Stop</button>

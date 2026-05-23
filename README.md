@@ -80,9 +80,9 @@ Rust (esp-rs) firmware for ESP32-S3-DevKitC in `firmware/`.
 ### Wiring
 
 ```
-GPIO4 (CS)   ── MAX31855 CS
-GPIO6 (SCK)  ── MAX31855 SCK
-GPIO7 (SO)   ── MAX31855 SO
+GPIO17 (CS)  ── MAX31855 CS
+GPIO18 (SCK) ── MAX31855 SCK
+GPIO7 (MISO) ── MAX31855 DO
 
 GPIO5        ── SSR input (+)
 GND          ── SSR input (-)

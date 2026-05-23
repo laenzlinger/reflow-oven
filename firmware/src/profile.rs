@@ -62,6 +62,21 @@ impl Profile {
             cooling_target: 50.0,
         }
     }
+
+    /// Lead-free SAC305 Sn96.5/Ag3.0/Cu0.5 (melting point 217°C)
+    pub fn sac305() -> Self {
+        Self {
+            preheat_target: 150.0,
+            preheat_ramp: 1.5,
+            soak_target: 200.0,
+            soak_ramp: 0.5,
+            soak_duration_s: 90,
+            reflow_target: 245.0,
+            reflow_ramp: 1.5,
+            reflow_duration_s: 60,
+            cooling_target: 50.0,
+        }
+    }
 }
 
 pub struct ProfileRunner {
@@ -198,7 +213,7 @@ mod tests {
         runner.start();
         runner.update(150.0, 0.25); // → Soak
         for _ in 0..240 { runner.update(170.0, 0.25); } // → Reflow
-        for _ in 0..120 { runner.update(210.0, 0.25); } // 30s → Cooling
+        for _ in 0..180 { runner.update(210.0, 0.25); } // 45s → Cooling
         assert_eq!(runner.phase, Phase::Cooling);
     }
 
@@ -208,7 +223,7 @@ mod tests {
         runner.start();
         runner.update(150.0, 0.25);
         for _ in 0..240 { runner.update(170.0, 0.25); }
-        for _ in 0..120 { runner.update(210.0, 0.25); }
+        for _ in 0..180 { runner.update(210.0, 0.25); }
         runner.update(50.0, 0.25);
         assert_eq!(runner.phase, Phase::Done);
     }
