@@ -72,6 +72,7 @@ canvas{width:100%;height:250px;background:#1a1a1a;border:1px solid #333;border-r
 .controls{margin:1em 0}
 </style></head><body>
 <h1>Reflow Oven</h1>
+<p style="font-size:0.8em">Status: <span id="conn" style="color:#0f0">connected</span></p>
 <p>Temperature: <span class="val" id="temp">--</span> &deg;C</p>
 <p>Target: <span id="target">--</span> &deg;C | Duty: <span id="duty">--</span>% | Phase: <span class="phase" id="phase">Idle</span></p>
 <canvas id="chart" height="250"></canvas>
@@ -162,7 +163,11 @@ function downloadRun(i){
 function deleteRun(i){const r=getRuns();r.splice(i,1);saveRuns(r);renderRuns();}
 
 function poll(){
-  fetch('/status').then(r=>r.json()).then(d=>{
+  const ctrl=new AbortController();
+  setTimeout(()=>ctrl.abort(),3000);
+  fetch('/status',{signal:ctrl.signal}).then(r=>r.json()).then(d=>{
+    document.getElementById('conn').textContent='connected';
+    document.getElementById('conn').style.color='#0f0';
     document.getElementById('temp').textContent=d.temperature.toFixed(1);
     document.getElementById('target').textContent=d.target.toFixed(0);
     document.getElementById('duty').textContent=d.duty_pct.toFixed(0);
@@ -170,6 +175,7 @@ function poll(){
     const pc={Preheat:'#f80',Soak:'#ff0',Reflow:'#f00',Cooling:'#0cf',Done:'#0f0',Idle:'#00f'};
     document.getElementById('phase').style.color=pc[d.phase]||'#ff0';
     document.getElementById('simbtn').textContent='Simulate: '+(d.simulating?'ON':'OFF');
+    if(d.sensor_error){document.getElementById('temp').style.color='#f66';}else{document.getElementById('temp').style.color='#0f0';}
     if(d.open_door&&!doorAlerted){doorAlerted=true;doorAlert();}
     if(d.phase==='Idle')doorAlerted=false;
     if((d.phase==='Done'||d.phase==='Idle')&&lastPhase!=='Done'&&lastPhase!=='Idle'){
@@ -181,8 +187,11 @@ function poll(){
       });
     }
     lastPhase=d.phase;
+  }).catch(()=>{
+    document.getElementById('conn').textContent='disconnected';
+    document.getElementById('conn').style.color='#f66';
   });
-  fetch('/history').then(r=>r.json()).then(drawChart);
+  fetch('/history').then(r=>r.json()).then(drawChart).catch(()=>{});
   setTimeout(poll,1000);
 }
 renderRuns();poll();
