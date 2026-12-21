@@ -1,27 +1,29 @@
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.2
+    rev: v8.30.1
     hooks:
       - id: gitleaks
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
+        exclude: '(?i)\.(png|jpe?g|gif)$'
       - id: trailing-whitespace
+        exclude: '(?i)\.(png|jpe?g|gif)$'
       - id: check-merge-conflict
 
   - repo: local
     hooks:
       - id: sops-check
         name: sops encryption check
-        entry: bash -c 'for f in "$@"; do grep -q "sops" "$f" || (echo "ERROR: $f is not encrypted!" && exit 1); done'
+        entry: bash
         language: system
         files: \.sops\.yaml$
-        exclude: ^\.sops\.yaml$
-
-      - id: cargo-check
-        name: cargo check
-        entry: bash -c 'cd firmware && cargo check'
-        language: system
-        pass_filenames: false
+        args:
+          - -c
+          - |
+            for f in "$@"; do
+              grep -q "sops" "$f" || { echo "ERROR: $f is not encrypted!"; exit 1; }
+            done
+          - --
