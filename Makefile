@@ -11,7 +11,7 @@ help: ## Show this help
 setup: ## Install tools via mise and configure hooks
 	mise install
 	mise exec -- espup install
-	mise exec -- pre-commit install
+	@git config core.hooksPath >/dev/null || mise exec -- pre-commit install
 	@echo "✅ Toolchain ready"
 
 decrypt: ## Decrypt WiFi secrets into env vars (from home-assistant-config)
