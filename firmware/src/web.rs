@@ -1,9 +1,10 @@
 use anyhow::Result;
-use esp_idf_svc::http::server::{Configuration, EspHttpServer};
+use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
 use esp_idf_svc::http::Method;
 use esp_idf_svc::io::EspIOError;
 use esp_idf_svc::ota::EspOta;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::Phase;
@@ -139,6 +140,7 @@ function doorAlert(){
 }
 function doOta(input){
   const f=input.files[0];if(!f)return;
+  if(lastPhase!=='Idle'&&lastPhase!=='Done'){alert('Stop the run before updating.');return;}
   if(!confirm('Flash '+f.name+' ('+Math.round(f.size/1024)+'KB)?'))return;
   document.body.style.cursor='wait';
   fetch('/ota',{method:'POST',body:f}).catch(()=>{});
@@ -197,7 +199,7 @@ function poll(){
 renderRuns();poll();
 </script></body></html>"#;
 
-pub fn start_server(state: SharedState, history: SharedHistory) -> Result<EspHttpServer<'static>> {
+pub fn start_server(state: SharedState, history: SharedHistory, updating: Arc<AtomicBool>) -> Result<EspHttpServer<'static>> {
     let mut config = Configuration::default();
     config.stack_size = 16384;
     let mut server = EspHttpServer::new(&config)?;
@@ -223,8 +225,8 @@ pub fn start_server(state: SharedState, history: SharedHistory) -> Result<EspHtt
 
     let hist = history.clone();
     server.fn_handler("/history", Method::Get, move |req| {
-        let h = hist.lock().unwrap();
-        let json = serde_json::to_string(&h.points).unwrap();
+        // Release the lock before sending: a slow client would block the control loop.
+        let json = serde_json::to_string(&hist.lock().unwrap().points).unwrap();
         let len = json.len().to_string();
         let headers = [("Content-Type", "application/json"), ("Content-Length", len.as_str())];
         let mut resp = req.into_response(200, Some("OK"), &headers)?;
@@ -233,28 +235,42 @@ pub fn start_server(state: SharedState, history: SharedHistory) -> Result<EspHtt
     })?;
 
     server.fn_handler("/ota", Method::Post, move |mut req| {
-        let len: usize = req.header("Content-Length")
-            .and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut ota = EspOta::new().map_err(EspIOError)?;
-        let mut update = if len > 0 {
-            ota.initiate_update_with_known_size(len)
-        } else {
-            ota.initiate_update()
-        }.map_err(EspIOError)?;
-        let mut buf = [0u8; 1024];
-        loop {
-            let n = req.read(&mut buf)?;
-            if n == 0 { break; }
-            update.write(&buf[..n]).map_err(EspIOError)?;
+        if state.lock().unwrap().phase.is_running() {
+            req.into_response(409, Some("Conflict"), &[])?.write(b"stop the run before updating")?;
+            return Ok(());
         }
-        update.complete().map_err(EspIOError)?;
-        req.into_ok_response()?;
+        // The control loop keeps the heater off while this is set.
+        updating.store(true, Ordering::SeqCst);
+        if let Err(e) = write_update(&mut req) {
+            updating.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+        // Restart even if the client is gone, `updating` stays set until then.
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::thread::sleep(std::time::Duration::from_millis(500));
             esp_idf_svc::hal::reset::restart();
         });
-        Ok::<(), esp_idf_svc::io::EspIOError>(())
+        req.into_ok_response()?;
+        Ok::<(), EspIOError>(())
     })?;
 
     Ok(server)
+}
+
+fn write_update(req: &mut Request<&mut EspHttpConnection>) -> Result<(), EspIOError> {
+    let len: usize = req.header("Content-Length")
+        .and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut ota = EspOta::new().map_err(EspIOError)?;
+    let mut update = if len > 0 {
+        ota.initiate_update_with_known_size(len)
+    } else {
+        ota.initiate_update()
+    }.map_err(EspIOError)?;
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = req.read(&mut buf)?;
+        if n == 0 { break; }
+        update.write(&buf[..n]).map_err(EspIOError)?;
+    }
+    update.complete().map_err(EspIOError)
 }

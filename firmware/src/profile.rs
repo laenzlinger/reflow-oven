@@ -12,6 +12,12 @@ pub enum Phase {
     Done,
 }
 
+impl Phase {
+    pub fn is_running(self) -> bool {
+        !matches!(self, Phase::Idle | Phase::Done)
+    }
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(not(test), derive(Serialize, Deserialize))]
 pub struct Profile {
