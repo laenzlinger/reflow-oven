@@ -138,6 +138,8 @@ Once running, open `http://reflow-oven.home/` in a browser. Endpoints:
 
 ## Safety
 
+This design comes without any warranty, and you build and use it entirely at your own risk. The authors are not liable for any damage, to the maximum extent permitted by law. See section 5 of the [license](LICENSE).
+
 ### Before you build
 
 - Have the mains wiring done or checked by a qualified person
