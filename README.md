@@ -70,13 +70,18 @@ Rust (esp-rs) firmware for ESP32-S3-DevKitC in `firmware/`.
 
 | File | Purpose |
 |------|---------|
-| `sensor.rs` | `TemperatureSensor` trait + MAX31855 thermocouple (SPI) |
+| `control.rs` | Heater decisions: commands, PID, safety cutoffs, simulate mode |
+| `sensor.rs` | MAX31855 thermocouple (SPI) |
 | `max31855.rs` | Validity check for raw sensor frames |
 | `pid.rs` | PID controller (output 0–100%) |
 | `profile.rs` | Reflow profile state machine (Preheat→Soak→Reflow→Cooling) |
-| `ssr.rs` | Slow PWM driver for solid-state relay |
+| `pwm.rs` | Slow PWM timing |
+| `ssr.rs` | Drives the solid-state relay pin |
+| `simulator.rs` | Oven model for simulate mode |
 | `web.rs` | HTTP server with live dashboard + JSON API |
 | `main.rs` | WiFi, control loop (4 Hz), wires everything together |
+
+`make test` runs the tests of the modules without ESP dependencies on the host (`host_tests.rs`).
 
 ### Wiring
 
@@ -115,7 +120,7 @@ Once running, open `http://reflow-oven.home/` in a browser. Endpoints:
 - `POST /stop` — abort
 - `POST /simulate` — toggle simulated sensor
 - `POST /profile` — set profile (`sn63pb37` or `sn42bi58`)
-- `POST /ota` — upload firmware binary for OTA update
+- `POST /ota` — upload firmware binary for OTA update (409 during a run)
 
 ## Status
 
@@ -128,8 +133,10 @@ Once running, open `http://reflow-oven.home/` in a browser. Endpoints:
 | Hardware | Emergency stop switch (mains kill) |
 | Hardware | Oven mechanical timer (backup cutoff) |
 | Software | Over-temperature >250°C → heater off |
-| Software | Sensor broken (<-10°C or >300°C) → heater off |
+| Software | Sensor error, all-zero frame or <-10°C → heater off |
 | Software | Profile timeout >10 min → heater off |
+| Software | Control loop hangs >5 s → controller restarts, heater off |
+| Software | Firmware update → heater stays off |
 
 ## Open Questions
 

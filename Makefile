@@ -34,7 +34,7 @@ ota: decrypt ## Build and OTA flash over WiFi
 	cd firmware && mise exec -- cargo build --release && \
 	mise exec -- espflash save-image --chip esp32s3 target/xtensa-esp32s3-espidf/release/reflow-oven target/ota.bin && \
 	echo "📡 Uploading $$(du -h target/ota.bin | cut -f1) to reflow-oven.home..." && \
-	curl --connect-timeout 5 -m 90 -H "Expect:" --progress-bar -X POST --data-binary @target/ota.bin http://reflow-oven.home/ota >/dev/null
+	curl --fail --connect-timeout 5 -m 90 -H "Expect:" --progress-bar -X POST --data-binary @target/ota.bin http://reflow-oven.home/ota >/dev/null
 	@echo "⏳ Flashing & rebooting..."
 	@for i in $$(seq 1 30); do \
 		sleep 2; \
@@ -47,9 +47,7 @@ monitor: ## Serial monitor
 	@$(ESP_ENV) mise exec -- espflash monitor --port $(USB_PORT)
 
 test: ## Run unit tests (host, no hardware needed)
-	@rustc --test --edition 2021 firmware/src/pid.rs -o /tmp/pid_test && /tmp/pid_test
-	@rustc --test --edition 2021 firmware/src/profile.rs -o /tmp/profile_test && /tmp/profile_test
-	@rustc --test --edition 2021 firmware/src/max31855.rs -o /tmp/max31855_test && /tmp/max31855_test
+	@rustc --test --edition 2021 firmware/host_tests.rs -o /tmp/reflow_oven_test && /tmp/reflow_oven_test
 
 clean: ## Clean build artifacts and decrypted secrets
 	rm -f firmware/.env

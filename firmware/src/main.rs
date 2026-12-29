@@ -1,8 +1,11 @@
+mod control;
 mod led;
 mod max31855;
 mod pid;
 mod profile;
+mod pwm;
 mod sensor;
+mod simulator;
 mod ssr;
 mod web;
 
@@ -12,14 +15,15 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::http::Method;
 use esp_idf_svc::wifi::{BlockingWifi, ClientConfiguration, Configuration, EspWifi};
 use esp_idf_svc::{eventloop::EspSystemEventLoop, nvs::EspDefaultNvsPartition};
-use log::info;
+use log::{info, warn};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pid::Pid;
-use profile::{Phase, Profile, ProfileRunner};
-use sensor::{Max31855, SimulatedSensor, TemperatureSensor};
+use control::{Cmd, Controller};
+use profile::{Phase, Profile};
+use sensor::Max31855;
 use ssr::Ssr;
 use web::{History, OvenState, SharedHistory, SharedState};
 
@@ -33,6 +37,10 @@ fn main() -> Result<()> {
     let peripherals = Peripherals::take()?;
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
+
+    // SSR on GPIO5, off before anything else can fail or wait
+    let mut ssr = Ssr::new(PinDriver::output(peripherals.pins.gpio5)?, 2000);
+    ssr.tick();
 
     // Status LED (NeoPixel on GPIO48) - purple = connecting
     let mut status_led = led::StatusLed::new(peripherals.pins.gpio48)?;
@@ -60,12 +68,16 @@ fn main() -> Result<()> {
         }
     }
     wifi.start()?;
-    wifi.connect()?;
-    wifi.wait_netif_up()?;
+    while let Err(e) = connect(&mut wifi) {
+        warn!("WiFi connection failed, retrying: {e}");
+        thread::sleep(WIFI_RETRY);
+    }
     unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE); }
     let ip = wifi.wifi().sta_netif().get_ip_info()?.ip;
     info!("WiFi connected, IP: {} (hostname: reflow-oven)", ip);
     status_led.update(Phase::Idle); // blue = connected
+    // Own thread, because connecting blocks and must not delay the control loop.
+    thread::Builder::new().name("wifi".into()).spawn(move || keep_connected(wifi))?;
 
     // Shared state
     let state: SharedState = Arc::new(Mutex::new(OvenState::default()));
@@ -73,7 +85,8 @@ fn main() -> Result<()> {
     let cmd: Arc<Mutex<Option<Cmd>>> = Arc::new(Mutex::new(None));
 
     // Web server
-    let mut server = web::start_server(state.clone(), history.clone())?;
+    let updating = Arc::new(AtomicBool::new(false));
+    let mut server = web::start_server(state.clone(), history.clone(), updating.clone())?;
     let cmd_start = cmd.clone();
     server.fn_handler("/start", Method::Post, move |req| {
         *cmd_start.lock().unwrap() = Some(Cmd::Start);
@@ -117,178 +130,97 @@ fn main() -> Result<()> {
     let spi_config = SpiConfig::default().baudrate(Hertz(1_000_000));
     let spi_device = SpiDeviceDriver::new(spi_driver, Some(peripherals.pins.gpio17), &spi_config)?;
     let mut real_sensor = Max31855::new(spi_device);
-    let mut sim_sensor = SimulatedSensor::new();
-    let mut simulating = false;
 
-    // SSR on GPIO5
-    let ssr_pin = PinDriver::output(peripherals.pins.gpio5)?;
-    let mut ssr = Ssr::new(ssr_pin, 2000);
+    let mut controller = Controller::new();
+    let mut last_phase = Phase::Idle;
 
-    // PID controller
-    let mut pid = Pid::new(1.5, 0.005, 15.0);
-
-    // Profile
-    let mut runner = ProfileRunner::new(Profile::default());
+    // Restart the controller, which switches the heater off, if the loop hangs
+    // (CONFIG_ESP_TASK_WDT_TIMEOUT_S).
+    esp_idf_svc::sys::esp!(unsafe { esp_idf_svc::sys::esp_task_wdt_add(std::ptr::null_mut()) })?;
 
     // Control loop (~4 Hz)
-    let dt = 0.25_f32;
-    let mut elapsed_s: f32 = 0.0;
-    let mut time_above_liquidus: f32 = 0.0;
-    let mut last_phase = Phase::Idle;
+    let period = Duration::from_millis(250);
+    let mut last_pass = Instant::now() - period;
     loop {
         let now = Instant::now();
+        let dt = (now - last_pass).as_secs_f32();
+        last_pass = now;
+        // Not fatal here: without the reset, the watchdog restarts the controller.
+        unsafe { esp_idf_svc::sys::esp_task_wdt_reset() };
 
-        // Handle commands
         if let Some(c) = cmd.lock().unwrap().take() {
-            match c {
-                Cmd::Start => {
-                    runner.start();
-                    pid.reset();
-                    sim_sensor = SimulatedSensor::new();
-                    elapsed_s = 0.0;
-                    time_above_liquidus = 0.0;
-                    history.lock().unwrap().clear();
-                }
-                Cmd::Stop => {
-                    runner.stop();
-                    pid.reset();
-                    ssr.set_duty(0.0);
-                    ssr.tick();
-                }
-                Cmd::ToggleSimulate => {
-                    // Stop first, so a simulated run never continues on the real heater.
-                    runner.stop();
-                    pid.reset();
-                    simulating = !simulating;
-                }
-                Cmd::SetProfile(p) => {
-                    runner = ProfileRunner::new(p);
-                }
+            if matches!(c, Cmd::Start) {
+                history.lock().unwrap().clear();
             }
+            controller.handle(c);
+        }
+        // Checked after the commands, so a start during an update has no effect.
+        if updating.load(Ordering::SeqCst) {
+            controller.stop();
         }
 
-        // Read temperature
-        let temp = if simulating {
-            sim_sensor.tick(dt);
-            sim_sensor.read_celsius().unwrap_or(0.0)
-        } else {
-            match real_sensor.read_celsius() {
-                Ok(t) => {
-                    state.lock().unwrap().sensor_error = None;
-                    t
-                }
-                Err(e) => {
-                    state.lock().unwrap().sensor_error = Some(format!("{e}"));
-                    state.lock().unwrap().internal_temp = real_sensor.internal_celsius();
-                    // No reading means no heat. Stop the profile and drive the SSR low now:
-                    // the duty update and ssr.tick() below are skipped by the `continue`.
-                    runner.stop();
-                    pid.reset();
-                    ssr.set_duty(0.0);
-                    ssr.tick();
-                    {
-                        let mut s = state.lock().unwrap();
-                        s.phase = runner.phase;
-                        s.duty_pct = 0.0;
-                    }
-                    std::thread::sleep(Duration::from_millis(250).saturating_sub(now.elapsed()));
-                    continue;
-                }
-            }
-        };
-        let internal_temp = if simulating {
-            sim_sensor.internal_celsius()
-        } else {
-            real_sensor.internal_celsius()
-        };
-
-        // Update profile state machine
-        runner.update(temp, dt);
-
-        // PID
-        let mut duty = if runner.phase == Phase::Idle || runner.phase == Phase::Done {
-            0.0
-        } else {
-            pid.set_target(runner.target_temperature());
-            pid.update(temp, dt)
-        };
-
-        // Over-temperature watchdog
-        const MAX_SAFE_TEMP: f32 = 250.0;
-        const MIN_SANE_TEMP: f32 = -10.0;
-        const MAX_SANE_TEMP: f32 = 300.0;
-        const MAX_PROFILE_DURATION_S: f32 = 600.0; // 10 minutes
-        if temp > MAX_SAFE_TEMP || temp < MIN_SANE_TEMP || temp > MAX_SANE_TEMP {
-            duty = 0.0;
-            runner.stop();
-            pid.reset();
-            log::error!("SAFETY CUTOFF: temp={:.0}°C (sensor broken or over-temp)", temp);
-        }
-        if elapsed_s > MAX_PROFILE_DURATION_S && runner.phase != Phase::Idle && runner.phase != Phase::Done {
-            duty = 0.0;
-            runner.stop();
-            pid.reset();
-            log::error!("SAFETY CUTOFF: profile timeout ({:.0}s)", elapsed_s);
-        }
-
-        if simulating {
-            sim_sensor.set_duty(duty);
-        }
-        // The simulated temperature must never drive the real heater.
-        ssr.set_duty(if simulating { 0.0 } else { duty });
+        let step = controller.step(|| real_sensor.read_celsius().map_err(|e| e.to_string()), dt);
+        ssr.set_duty(step.heater_pct);
         ssr.tick();
-
-        // Track elapsed time during active profile
-        if runner.phase != Phase::Idle && runner.phase != Phase::Done {
-            elapsed_s += dt;
+        if let Some(reason) = step.cutoff {
+            log::error!("SAFETY CUTOFF: {reason} ({:.0}°C, {:.0}s)", step.temp, controller.elapsed_s());
         }
 
-        // Track time above liquidus (183°C for Sn63/Pb37)
-        const LIQUIDUS_TEMP: f32 = 183.0;
-        const OPEN_DOOR_TIME: f32 = 50.0;
-        if temp >= LIQUIDUS_TEMP && runner.phase != Phase::Idle {
-            time_above_liquidus += dt;
-        }
-
+        let phase = controller.phase();
         // Record history during active profile (once per second)
-        if runner.phase != Phase::Idle {
-            let last_t = history.lock().unwrap().points.last().map(|p| p.t).unwrap_or(-1.0);
-            if elapsed_s - last_t >= 1.0 {
-                history.lock().unwrap().push(elapsed_s, temp, runner.target_temperature(), runner.phase);
+        if phase != Phase::Idle {
+            let mut h = history.lock().unwrap();
+            let last_t = h.points.last().map(|p| p.t).unwrap_or(-1.0);
+            if controller.elapsed_s() - last_t >= 1.0 {
+                h.push(controller.elapsed_s(), step.temp, controller.target(), phase);
             }
         }
 
         // Update shared state for web UI
         {
             let mut s = state.lock().unwrap();
-            s.temperature = temp;
-            s.internal_temp = internal_temp;
-            s.target = runner.target_temperature();
-            s.duty_pct = duty;
-            s.phase = runner.phase;
-            s.simulating = simulating;
-            s.elapsed_s = elapsed_s;
-            s.open_door = time_above_liquidus >= OPEN_DOOR_TIME;
+            s.temperature = step.temp;
+            s.internal_temp = if controller.simulating() { 25.0 } else { real_sensor.internal_celsius() };
+            s.target = controller.target();
+            s.duty_pct = step.duty_pct;
+            s.phase = phase;
+            s.simulating = controller.simulating();
+            s.elapsed_s = controller.elapsed_s();
+            s.open_door = controller.open_door();
+            s.sensor_error = step.sensor_error;
         }
 
         // Update LED on phase change
-        if runner.phase != last_phase {
-            status_led.update(runner.phase);
-            last_phase = runner.phase;
+        if phase != last_phase {
+            status_led.update(phase);
+            last_phase = phase;
         }
 
-        // Sleep remainder of loop period
-        let elapsed = now.elapsed();
-        let period = Duration::from_millis(250);
-        if elapsed < period {
-            thread::sleep(period - elapsed);
-        }
+        thread::sleep(period.saturating_sub(now.elapsed()));
     }
 }
 
-enum Cmd {
-    Start,
-    Stop,
-    ToggleSimulate,
-    SetProfile(Profile),
+const WIFI_RETRY: Duration = Duration::from_secs(5);
+
+fn connect(wifi: &mut BlockingWifi<EspWifi<'static>>) -> Result<()> {
+    if !wifi.is_connected()? {
+        wifi.connect()?;
+    }
+    wifi.wait_netif_up()?;
+    Ok(())
+}
+
+/// ESP-IDF does not reconnect on its own after a dropout.
+fn keep_connected(mut wifi: BlockingWifi<EspWifi<'static>>) {
+    loop {
+        thread::sleep(WIFI_RETRY);
+        if wifi.is_up().unwrap_or(false) {
+            continue;
+        }
+        warn!("WiFi connection lost, reconnecting");
+        match connect(&mut wifi) {
+            Ok(()) => info!("WiFi reconnected"),
+            Err(e) => warn!("WiFi reconnect failed: {e}"),
+        }
+    }
 }
