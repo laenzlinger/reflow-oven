@@ -4,3 +4,4 @@
 "cargo:ldproxy" = "0.3.5"
 sops = "3.9"
 pre-commit = "4.7.0"
+gitleaks = "8.30.1"
