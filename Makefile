@@ -16,9 +16,9 @@ setup: ## Install tools via mise and configure hooks
 
 decrypt: ## Decrypt WiFi secrets into env vars (from home-assistant-config)
 	@mise exec -- sops -d ../home-assistant-config/esphome/secrets.sops.yaml | python3 -c "\
-	import sys, yaml; s=yaml.safe_load(sys.stdin); \
-	print(f'WIFI_SSID={s[\"wifi_ssid\"]}'); \
-	print(f'WIFI_PASS={s[\"wifi_password\"]}')" > firmware/.env
+	import shlex, sys, yaml; s=yaml.safe_load(sys.stdin); \
+	print('WIFI_SSID=' + shlex.quote(s['wifi_ssid'])); \
+	print('WIFI_PASS=' + shlex.quote(s['wifi_password']))" > firmware/.env
 
 build: decrypt ## Build firmware
 	@$(ESP_ENV) set -a && source firmware/.env && set +a && \
