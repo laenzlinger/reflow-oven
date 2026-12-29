@@ -152,6 +152,7 @@ fn main() -> Result<()> {
                     runner.stop();
                     pid.reset();
                     ssr.set_duty(0.0);
+                    ssr.tick();
                 }
                 Cmd::ToggleSimulate => {
                     simulating = !simulating;
@@ -175,7 +176,18 @@ fn main() -> Result<()> {
                 Err(e) => {
                     state.lock().unwrap().sensor_error = Some(format!("{e}"));
                     state.lock().unwrap().internal_temp = real_sensor.internal_celsius();
-                    std::thread::sleep(Duration::from_millis(250) - now.elapsed());
+                    // No reading means no heat. Stop the profile and drive the SSR low now:
+                    // the duty update and ssr.tick() below are skipped by the `continue`.
+                    runner.stop();
+                    pid.reset();
+                    ssr.set_duty(0.0);
+                    ssr.tick();
+                    {
+                        let mut s = state.lock().unwrap();
+                        s.phase = runner.phase;
+                        s.duty_pct = 0.0;
+                    }
+                    std::thread::sleep(Duration::from_millis(250).saturating_sub(now.elapsed()));
                     continue;
                 }
             }
