@@ -70,8 +70,10 @@ button{padding:0.5em 1em;margin:0.3em;font-size:1em;cursor:pointer;border-radius
 button:hover{background:#333}
 canvas{width:100%;height:250px;background:#1a1a1a;border:1px solid #333;border-radius:4px}
 .controls{margin:1em 0}
+.warn{padding:0.6em 0.8em;border-radius:4px;background:#5a1a00;color:#fff;font-size:0.9em}
 </style></head><body>
 <h1>Reflow Oven</h1>
+<p class="warn"><b>&#x26a0;&#xfe0f; Fire and shock hazard.</b> Never leave the oven unattended. Keep the emergency stop in reach: Stop on this page can fail.</p>
 <p style="font-size:0.8em">Status: <span id="conn" style="color:#0f0">connected</span></p>
 <p>Temperature: <span class="val" id="temp">--</span> &deg;C</p>
 <p>Target: <span id="target">--</span> &deg;C | Duty: <span id="duty">--</span>% | Phase: <span class="phase" id="phase">Idle</span></p>
@@ -82,7 +84,7 @@ canvas{width:100%;height:250px;background:#1a1a1a;border:1px solid #333;border-r
 <option value="sn42bi58">Sn42/Bi58 (138°C)</option>
 <option value="sac305">SAC305 (217°C)</option>
 </select>
-<button onclick="fetch('/start',{method:'POST'})">Start</button>
+<button onclick="startRun()">Start</button>
 <button onclick="fetch('/stop',{method:'POST'})">Stop</button>
 <button onclick="fetch('/simulate',{method:'POST'})" id="simbtn">Simulate: OFF</button>
 <input type="file" id="otafile" accept=".bin" style="display:none" onchange="doOta(this)">
@@ -136,6 +138,9 @@ function doorAlert(){
   b.style.cssText='position:fixed;top:0;left:0;right:0;padding:20px;background:#f00;color:#fff;font-size:2em;text-align:center;z-index:9999';
   b.textContent='🚪 OPEN DOOR NOW';
   document.body.prepend(b);
+}
+function startRun(){
+  if(confirm('Start the run?\n\nStay next to the oven until it has cooled down, with the emergency stop in reach.'))fetch('/start',{method:'POST'});
 }
 function doOta(input){
   const f=input.files[0];if(!f)return;

@@ -2,6 +2,16 @@
 
 Toaster oven conversion to a reflow soldering oven with a custom controller PCB.
 
+> [!CAUTION]
+> **Risk of electric shock, fire and burns.** This project switches mains voltage and bypasses the oven's own thermostat.
+>
+> - **Prototype:** not certified, and the safety functions are not yet tested on real hardware. Build and use it at your own risk.
+> - **Never leave it unattended,** and keep the emergency stop in reach.
+> - **Do not rely on the software.** A failed solid-state relay can stay on, and then no firmware can switch the heater off.
+> - Only work on the mains side if you are qualified to do so, and unplug it first.
+>
+> Read [Safety](#safety) before you build or use it.
+
 ## Goals
 
 - Reliable lead-free reflow profiles (peak ~245°C)
@@ -36,6 +46,9 @@ MAINS → [Emergency Stop] → [Electronics Box] → [Oven]
 
 ## Wiring
 
+> [!WARNING]
+> Mains voltage can kill. Unplug the oven before opening it, and connect the oven chassis to earth.
+
 ```
 MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
                                               │
@@ -58,6 +71,9 @@ MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
 ```
 
 ## Oven Modifications
+
+> [!WARNING]
+> Step 1 removes the oven's own over-temperature protection. Fit an independent thermal cutoff (for example a thermal fuse) in the live wire to replace it.
 
 1. Bypass (short) the built-in thermostat
 2. Drill ~4mm hole for thermocouple wire, seal with Kapton tape
@@ -121,6 +137,28 @@ Once running, open `http://reflow-oven.home/` in a browser. Endpoints:
 🚧 **Prototype** — firmware scaffolded, hardware assembly pending.
 
 ## Safety
+
+### Before you build
+
+- Have the mains wiring done or checked by a qualified person
+- Connect the oven chassis to earth, and use a socket with a residual current device (RCD/FI)
+- Keep mains and low-voltage wiring apart in the box, with strain relief on every cable
+- Choose an SSR and heat sink that suit the oven's current. SSRs often fail in the "on" state
+- Fit a thermal cutoff that works without the controller
+
+### Every time you use it
+
+- Stay next to the oven, with the emergency stop in reach
+- Set the oven's mechanical timer as a backup
+- Place it on a surface that cannot burn, away from anything flammable, with a smoke detector and a fire extinguisher nearby
+- Ventilate well: solder paste gives off harmful fumes, and some pastes contain lead
+- Never use the oven for food again
+- Unplug it when you are done. "Idle" in the web UI does not mean that it is safe to touch
+- The web UI has no login: anyone on the network can start the oven. Never make it reachable from the internet
+
+### Protection layers
+
+The software layers can fail, and they do not replace the hardware layers.
 
 | Layer | Protection |
 |-------|-----------|
