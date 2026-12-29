@@ -32,10 +32,7 @@ impl<'a> TemperatureSensor for Max31855<'a> {
             int_raw as f32
         } * 0.0625;
 
-        // Bit 16 = fault flag
-        if raw & 0x10000 != 0 {
-            anyhow::bail!("MAX31855 fault: raw={:#010x} bits={:#x}", raw, raw & 0x07);
-        }
+        crate::max31855::check_frame(raw).map_err(anyhow::Error::msg)?;
 
         // Thermocouple temp: bits 31..18 (14-bit signed, 0.25°C resolution)
         let tc_raw = (raw >> 18) as i16;

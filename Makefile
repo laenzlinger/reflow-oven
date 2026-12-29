@@ -49,6 +49,7 @@ monitor: ## Serial monitor
 test: ## Run unit tests (host, no hardware needed)
 	@rustc --test --edition 2021 firmware/src/pid.rs -o /tmp/pid_test && /tmp/pid_test
 	@rustc --test --edition 2021 firmware/src/profile.rs -o /tmp/profile_test && /tmp/profile_test
+	@rustc --test --edition 2021 firmware/src/max31855.rs -o /tmp/max31855_test && /tmp/max31855_test
 
 clean: ## Clean build artifacts and decrypted secrets
 	rm -f firmware/.env

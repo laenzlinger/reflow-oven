@@ -1,4 +1,5 @@
 mod led;
+mod max31855;
 mod pid;
 mod profile;
 mod sensor;
@@ -155,6 +156,9 @@ fn main() -> Result<()> {
                     ssr.tick();
                 }
                 Cmd::ToggleSimulate => {
+                    // Stop first, so a simulated run never continues on the real heater.
+                    runner.stop();
+                    pid.reset();
                     simulating = !simulating;
                 }
                 Cmd::SetProfile(p) => {
@@ -230,7 +234,8 @@ fn main() -> Result<()> {
         if simulating {
             sim_sensor.set_duty(duty);
         }
-        ssr.set_duty(duty);
+        // The simulated temperature must never drive the real heater.
+        ssr.set_duty(if simulating { 0.0 } else { duty });
         ssr.tick();
 
         // Track elapsed time during active profile
