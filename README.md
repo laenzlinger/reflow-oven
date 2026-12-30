@@ -25,6 +25,8 @@ Toaster oven conversion to a reflow soldering oven with a custom controller PCB.
 MAINS → [Emergency Stop] → [Electronics Box] → [Oven]
                                   │
                             ┌─────┴─────┐
+                            │ Fuse 5 A  │──── short circuit
+                            │ STB       │──── overheating, sensor bulb in oven chamber
                             │ SSR       │──── switches Live to oven elements
                             │ ESP32-S3  │──── WiFi web UI, PID control
                             │ MAX31855  │──── thermocouple into oven chamber
@@ -40,6 +42,8 @@ MAINS → [Emergency Stop] → [Electronics Box] → [Oven]
 | SSR | Solid-state relay (available) | Switches mains to heating elements |
 | Temperature sensor | MAX31855 + Type K thermocouple | Temperature sensing inside chamber (±2°C up to 1350°C) |
 | Emergency stop | Mushroom-head switch | Mains kill switch |
+| Fuse | T 5 A, 250 V, 5×20 mm ceramic, high breaking capacity | Protects the wires against a short circuit (oven: 800 W, about 3.5 A) |
+| Thermal cutoff | Safety thermostat with manual reset (STB), 270–290 °C, 230 V AC, 16 A | Cuts the heater when the oven overheats, also with a failed SSR |
 | Enclosure | Abzweigdose ~180×120mm | Houses ESP32 + SSR + PSU |
 | Solder paste | Relife HW21 Sn63/Pb37 (183°C) | Primary paste |
 | Solder paste | Sn42/Bi58 low-temp (138°C) | Alternative for heat-sensitive components |
@@ -52,7 +56,7 @@ MAINS → [Emergency Stop] → [Electronics Box] → [Oven]
 ```
 MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
                                               │
-  Live ──────────────── SSR input ─── SSR output ──── Oven element (hot)
+  Live ── Fuse 5 A ── STB ── SSR input ── SSR output ── Oven thermal fuse (if present) ── Oven element (hot)
   Neutral ─────────────────────────────────────────── Oven element (neutral)
   Earth ───────────────────────────────────────────── Oven chassis
 
@@ -73,10 +77,23 @@ MAINS (230V) ─── [Emergency Stop] ─── Kabelverschraubung into box
 ## Oven Modifications
 
 > [!WARNING]
-> Step 1 removes the oven's own over-temperature protection. Fit an independent thermal cutoff (for example a thermal fuse) in the live wire to replace it.
+> Step 1 removes the oven's temperature control. Never bypass the thermal fuse, and fit the thermal cutoff from step 3.
 
 1. Bypass (short) the built-in thermostat
 2. Drill ~4mm hole for thermocouple wire, seal with Kapton tape
+3. Fit the STB: sensor bulb in the chamber, away from the heating elements, switch body outside in a cooler place
+4. Check whether the oven has a thermal fuse: a small metal cylinder in the live wire, often in a glass-fibre sleeve and marked with a temperature. Keep it in the heating circuit
+
+### The two fuses
+
+They protect against different things, so both are needed:
+
+- **Overheating:** the STB opens when the chamber gets too hot, and stays off until it is reset by hand. It must trip above the software cutoff (250 °C). A 5 A fuse does not help here, because the current stays normal.
+- **Short circuit:** the 5 A fuse blows when the current is too high. The circuit breaker of the house is sized for thicker wires.
+
+An original thermal fuse is an extra layer. It may blow during reflow if its place gets hotter than before. If it does, find out why. Never bridge it or replace it with a higher rating.
+
+The values are general recommendations. Compare them with the oven's rating plate and the datasheets of the parts.
 
 ## Firmware
 
@@ -146,7 +163,8 @@ This design comes without any warranty, and you build and use it entirely at you
 - Connect the oven chassis to earth, and use a socket with a residual current device (RCD/FI)
 - Keep mains and low-voltage wiring apart in the box, with strain relief on every cable
 - Choose an SSR and heat sink that suit the oven's current. SSRs often fail in the "on" state
-- Fit a thermal cutoff that works without the controller
+- Fit [both fuses](#the-two-fuses), and test that the STB really switches the heater off
+- If the mains plug fits both ways round, use a two-pole emergency stop: live and neutral can be swapped
 
 ### Every time you use it
 
@@ -165,6 +183,9 @@ The software layers can fail, and they do not replace the hardware layers.
 | Layer | Protection |
 |-------|-----------|
 | Hardware | Emergency stop switch (mains kill) |
+| Hardware | STB with manual reset, 270–290 °C (overheating, also with a failed SSR) |
+| Hardware | Fuse T 5 A (short circuit) |
+| Hardware | Oven thermal fuse, if present |
 | Hardware | Oven mechanical timer (backup cutoff) |
 | Software | Over-temperature >250°C → heater off |
 | Software | Sensor broken (<-10°C or >300°C) → heater off |
@@ -174,6 +195,8 @@ The software layers can fail, and they do not replace the hardware layers.
 
 - [x] Which toaster oven? → Severin TO-2052 (9L, 800W, fits Granit 92×99.5mm and pedalboard 179×112mm)
 - [x] Over-temperature safety cutoff (software watchdog)
+- [ ] Does the Severin TO-2052 have a thermal fuse, where is it and what is its rating?
+- [ ] Fit and test the STB and the 5 A fuse
 - [x] PID tuning for chosen oven → Kp=1.5, Ki=0.005, Kd=15.0 with ramped targets
 - [x] Replace NTC with MAX31855 + Type K thermocouple (NTC too inaccurate above 150°C)
 
