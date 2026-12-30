@@ -104,6 +104,7 @@ Rust (esp-rs) firmware for ESP32-S3-DevKitC in `firmware/`.
 | File | Purpose |
 |------|---------|
 | `sensor.rs` | `TemperatureSensor` trait + MAX31855 thermocouple (SPI) |
+| `max31855.rs` | Validity check for raw sensor frames |
 | `pid.rs` | PID controller (output 0–100%) |
 | `profile.rs` | Reflow profile state machine (Preheat→Soak→Reflow→Cooling) |
 | `ssr.rs` | Slow PWM driver for solid-state relay |
